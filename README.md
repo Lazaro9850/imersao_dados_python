@@ -7,16 +7,18 @@
 
 Dashboard interativo para explorar **133 mil registros** de salários em cargos de dados e tecnologia, de 2020 a 2025.
 
-![Dashboard com filtros, indicadores e gráficos de salários](docs/dashboard.png)
+![Página com a mediana salarial, a distribuição, a evolução por senioridade e as listas de cargos e países](docs/dashboard.png)
 
 ## O que dá para explorar
 
-- Filtros por ano, senioridade, tipo de contrato e tamanho da empresa
-- Cargos mais bem pagos e distribuição dos salários
-- Evolução salarial por senioridade
-- Proporção de trabalho presencial, remoto e híbrido
-- Mapa com a mediana de qualquer cargo em cada país
+- **A resposta primeiro**: escolha cargo, país e senioridade e leia quanto se ganha, com a faixa mais comum
+- **Compare o seu salário** com o dos registros escolhidos
+- Evolução ano a ano de júnior, pleno, sênior e executivo
+- Cargos e países onde se ganha mais, com o Brasil como referência
+- Filtros por ano, modalidade, contrato e tamanho da empresa
 - Download dos dados filtrados em CSV
+
+Funciona no celular e acompanha o tema claro ou escuro do sistema.
 
 ## Alguns resultados
 
@@ -44,8 +46,10 @@ O dashboard abre em `http://localhost:8501`.
 ## Estrutura
 
 ```
-├── app.py                  interface: filtros, indicadores e gráficos
+├── app.py                  a página: filtros, resposta e organização dos gráficos
+├── graficos.py             desenho dos gráficos e cores
 ├── dados.py                leitura do CSV e cálculos
+├── .streamlit/config.toml  tema claro e escuro
 ├── dataframe_dados.csv     base de dados
 └── tests/                  testes dos cálculos e da interface
 ```
@@ -60,8 +64,11 @@ pytest
 ## Decisões de análise
 
 - **Mediana em vez de média** nos gráficos, porque poucos salários muito altos distorcem a média.
-- **Mínimo de registros**: um cargo só entra no ranking com 30 registros ou mais, e um país só entra no mapa com 5. Assim,
+- **Mínimo de registros**: um cargo só entra no ranking com 30 registros ou mais, e um país, com 10. Assim,
   um único salário fora da curva não chega ao topo.
+
+- **Faixa em vez de um número só**: a barra de cada cargo ou país mostra onde está a metade central das pessoas.
+- **Lista em vez de mapa** nos países: no mapa, países pequenos sumiam e comparar tons de cor era difícil.
 
 ## Limitações dos dados
 

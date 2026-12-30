@@ -1,3 +1,4 @@
 streamlit~=1.69
 pandas~=3.1
 plotly~=7.3
+babel~=2.19

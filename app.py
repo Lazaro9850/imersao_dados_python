@@ -1,13 +1,16 @@
-import plotly.express as px
 import streamlit as st
 
 import dados
+import graficos
 
-st.set_page_config(
-    page_title="Salários na Área de Dados",
-    page_icon="📊",
-    layout="wide",
-)
+MINIMO_CARGO = 30
+MINIMO_CARGO_NO_PAIS = 5  # fora dos Estados Unidos há poucos registros por cargo
+MINIMO_PAIS = 10
+POUCOS = 30
+TODOS_CARGOS = "Todos os cargos"
+TODOS_PAISES = "Todos os países"
+
+st.set_page_config(page_title="Salários na área de dados", page_icon="📊", layout="wide")
 
 
 @st.cache_data
@@ -15,165 +18,145 @@ def carregar_dados():
     return dados.carregar()
 
 
-def mostrar(grafico):
-    grafico.update_layout(margin={"l": 0, "r": 0, "t": 50, "b": 0})
-    st.plotly_chart(grafico, width="stretch")
+@st.cache_data
+def opcoes_por_frequencia(coluna):
+    return carregar_dados()[coluna].value_counts().index.tolist()
+
+
+def mostrar(figura, chave):
+    st.plotly_chart(
+        figura, width="stretch", theme=None, key=chave, config={"displayModeBar": False}
+    )
 
 
 df = carregar_dados()
+cor = graficos.CORES["dark" if st.context.theme.type == "dark" else "light"]
 
-# --- Filtros ---
-st.sidebar.header("🔍 Filtros")
+st.title("Quanto se ganha na área de dados?")
 
-
-def filtro(rotulo, coluna, opcoes=None):
-    opcoes = opcoes or sorted(df[coluna].unique())
-    return st.sidebar.multiselect(rotulo, opcoes, default=opcoes, key=coluna)
-
-
-filtros = {
-    "ano": filtro("Ano", "ano"),
-    "senioridade": filtro("Senioridade", "senioridade", dados.ORDEM_SENIORIDADE),
-    "contrato": filtro("Tipo de contrato", "contrato"),
-    "tamanho_empresa": filtro(
-        "Tamanho da empresa", "tamanho_empresa", ["Pequena", "Média", "Grande"]
-    ),
-}
-df_filtrado = dados.filtrar(df, filtros)
-
-# --- Cabeçalho ---
-st.title("📊 Salários na Área de Dados")
-st.markdown(
-    "Salários anuais em dólar, de 2020 a 2025. "
-    "Use os filtros à esquerda para refinar a análise."
+# --- Filtros: valem para a página inteira ---
+c1, c2, c3 = st.columns([3, 3, 4], vertical_alignment="bottom")
+cargo = c1.selectbox("Cargo", [TODOS_CARGOS, *opcoes_por_frequencia("cargo")], key="cargo")
+pais = c2.selectbox("País", [TODOS_PAISES, *opcoes_por_frequencia("pais")], key="pais")
+niveis = c3.pills(
+    "Senioridade", dados.ORDEM_SENIORIDADE, selection_mode="multi", key="senioridade"
 )
 
-if df_filtrado.empty:
-    st.warning("Nenhum registro com esses filtros. Selecione ao menos uma opção em cada um.")
+with st.expander("Mais filtros"):
+    c1, c2 = st.columns(2)
+    outros = {
+        "ano": c1.pills("Ano", sorted(df["ano"].unique()), selection_mode="multi", key="ano"),
+        "modalidade": c2.pills(
+            "Modalidade", ["Presencial", "Híbrido", "Remota"], selection_mode="multi",
+            key="modalidade",
+        ),
+        "contrato": c1.pills(
+            "Contrato", sorted(df["contrato"].unique()), selection_mode="multi", key="contrato"
+        ),
+        "tamanho_empresa": c2.pills(
+            "Tamanho da empresa", dados.ORDEM_TAMANHO, selection_mode="multi", key="tamanho_empresa"
+        ),
+    }
+    st.caption("Sem nada marcado, entram todas as opções.")
+
+cargo_escolhido = None if cargo == TODOS_CARGOS else cargo
+pais_escolhido = None if pais == TODOS_PAISES else pais
+filtro_cargo = {"cargo": [cargo_escolhido] if cargo_escolhido else []}
+filtro_pais = {"pais": [pais_escolhido] if pais_escolhido else []}
+
+base = dados.filtrar(df, {"senioridade": niveis, **outros})
+selecao = dados.filtrar(base, filtro_cargo | filtro_pais)
+
+if selecao.empty:
+    st.warning("Nenhum registro com essa combinação. Tire um dos filtros para ver resultados.")
     st.stop()
 
-# --- Indicadores ---
-indicadores = dados.resumo(df_filtrado)
-col1, col2, col3, col4 = st.columns(4)
-col1.metric(
-    "Salário mediano",
-    f"${indicadores['mediana']:,.0f}",
-    help="Metade dos registros ganha mais e metade ganha menos. "
-    "Sofre menos influência de salários extremos do que a média.",
+# --- Resposta ---
+numeros = dados.resumo(selecao)
+quem = cargo_escolhido or "Quem trabalha com dados"
+onde = f"{pais_escolhido}: " if pais_escolhido else ""
+quem = quem if not onde or cargo_escolhido else quem.lower()
+st.header(f"{onde}{quem} ganha {dados.formatar(numeros['mediana'])} por ano")
+st.markdown(
+    f"É a mediana: metade ganha mais, metade ganha menos. A faixa mais comum vai de "
+    f"**{dados.formatar(numeros['q25'])}** a **{dados.formatar(numeros['q75'])}**, "
+    f"em {dados.inteiro(numeros['registros'])} registros.".replace("$", r"\$")
 )
-col2.metric("Salário médio", f"${indicadores['media']:,.0f}")
-col3.metric("Registros", f"{indicadores['registros']:,}")
-col4.metric("Cargo mais frequente", indicadores["cargo_mais_frequente"])
+if numeros["registros"] < POUCOS:
+    st.info(
+        f"Só {numeros['registros']} registros nessa combinação. Use o valor como pista, "
+        "não como referência."
+    )
 
-st.divider()
-
-# --- Gráficos ---
-esquerda, direita = st.columns(2)
+esquerda, direita = st.columns(2, gap="large")
 
 with esquerda:
-    ranking = dados.cargos_mais_bem_pagos(df_filtrado)
-    if ranking.empty:
-        st.info("Nenhum cargo tem 30 registros ou mais com esses filtros.")
+    st.subheader("Como os salários se distribuem")
+    salario = st.number_input(
+        "Compare com o seu salário anual, em dólares",
+        min_value=0, max_value=2_000_000, value=None, step=5_000,
+        placeholder="Exemplo: 60000", key="salario",
+    )
+    mostrar(graficos.distribuicao(selecao, numeros["mediana"], salario, cor), "distribuicao")
+    if salario:
+        st.markdown(f"Você ganha mais que **{dados.posicao(selecao, salario):.0%}** dos registros.")
+    st.caption("O gráfico deixa de fora o 1% mais alto, que o achataria.")
+
+with direita:
+    st.subheader("Quanto cada nível ganha, ano a ano")
+    evolucao = dados.evolucao_por_senioridade(selecao)
+    if evolucao.empty:
+        st.info("Nenhum nível tem 10 registros ou mais no mesmo ano com esses filtros.")
     else:
-        grafico = px.bar(
-            ranking,
-            x="mediana",
-            y="cargo",
-            orientation="h",
-            title="Cargos mais bem pagos (mínimo de 30 registros)",
-            labels={"mediana": "Mediana anual (USD)", "cargo": "", "registros": "Registros"},
-            hover_data=["registros"],
-        )
-        grafico.update_yaxes(categoryorder="total ascending")
-        mostrar(grafico)
+        mostrar(graficos.evolucao(evolucao, cor), "evolucao")
+        st.caption("Mediana em milhares de dólares. Só aparecem anos com 10 registros ou mais.")
 
-with direita:
-    # Corta o 1% mais alto só no desenho, para a cauda longa não achatar o gráfico.
-    limite = df_filtrado["usd"].quantile(0.99)
-    grafico = px.histogram(
-        df_filtrado[df_filtrado["usd"] <= limite],
-        x="usd",
-        nbins=40,
-        title="Distribuição dos salários (sem o 1% mais alto)",
-        labels={"usd": "Salário anual (USD)"},
-    )
-    grafico.update_yaxes(title="Registros")
-    mostrar(grafico)
-
-esquerda, direita = st.columns(2)
+esquerda, direita = st.columns(2, gap="large")
 
 with esquerda:
-    grafico = px.line(
-        dados.evolucao_por_senioridade(df_filtrado),
-        x="ano",
-        y="mediana",
-        color="senioridade",
-        markers=True,
-        category_orders={"senioridade": dados.ORDEM_SENIORIDADE},
-        title="Evolução por senioridade",
-        labels={
-            "ano": "Ano",
-            "mediana": "Mediana anual (USD)",
-            "senioridade": "Senioridade",
-            "registros": "Registros",
-        },
-        hover_data=["registros"],
-    )
-    grafico.update_xaxes(dtick=1)
-    grafico.update_yaxes(rangemode="tozero")
-    mostrar(grafico)
+    st.subheader("Cargos que pagam mais")
+    minimo = MINIMO_CARGO_NO_PAIS if pais_escolhido else MINIMO_CARGO
+    ranking = dados.faixas(dados.filtrar(base, filtro_pais), "cargo", minimo)
+    if ranking.empty:
+        st.info(f"Nenhum cargo tem {minimo} registros ou mais com esses filtros.")
+    else:
+        topo = dados.topo_com_destaque(ranking, "cargo", cargo_escolhido, 10)
+        mostrar(graficos.faixas(topo, "cargo", cargo_escolhido, cor), "cargos")
+        st.caption(
+            "O ponto é a mediana, em milhares de dólares; a barra, a faixa de metade das pessoas. "
+            f"Mínimo de {minimo} registros por cargo."
+        )
 
 with direita:
-    modalidades = (
-        df_filtrado["modalidade"].value_counts(normalize=True).rename("proporcao").reset_index()
-    )
-    grafico = px.bar(
-        modalidades,
-        x="proporcao",
-        y="modalidade",
-        orientation="h",
-        text_auto=".1%",
-        title="Modalidade de trabalho",
-        labels={"proporcao": "Proporção dos registros", "modalidade": ""},
-    )
-    grafico.update_xaxes(tickformat=".0%")
-    grafico.update_yaxes(categoryorder="total ascending")
-    mostrar(grafico)
+    st.subheader("Países onde se ganha mais")
+    paises = dados.faixas(dados.filtrar(base, filtro_cargo), "pais", MINIMO_PAIS)
+    if paises.empty:
+        st.info(f"Nenhum país tem {MINIMO_PAIS} registros ou mais com esses filtros.")
+    else:
+        # Sem escolha, o Brasil entra como referência para quem lê daqui.
+        referencia = pais_escolhido or "Brasil"
+        topo = dados.topo_com_destaque(paises, "pais", referencia, 10)
+        mostrar(graficos.faixas(topo, "pais", referencia, cor), "paises")
+        posicoes = paises["pais"].tolist()
+        lugar = (
+            f"{referencia} fica em {posicoes.index(referencia) + 1}º de {len(posicoes)} países. "
+            if referencia in posicoes
+            else f"{referencia} não tem {MINIMO_PAIS} registros com esses filtros. "
+        )
+        st.caption(f"{lugar}Mínimo de {MINIMO_PAIS} registros por país.")
 
-st.subheader("Comparação entre países")
-cargos = df_filtrado["cargo"].value_counts().index.tolist()
-cargo = st.selectbox("Cargo", cargos)
-por_pais = dados.mediana_por_pais(df_filtrado, cargo)
-if por_pais.empty:
-    st.info("Nenhum país tem 5 registros ou mais desse cargo com esses filtros.")
-else:
-    grafico = px.choropleth(
-        por_pais,
-        locations="residencia_iso3",
-        color="mediana",
-        color_continuous_scale="Blues",
-        title=f"{cargo}: mediana por país (mínimo de 5 registros)",
-        labels={
-            "mediana": "Mediana (USD)",
-            "residencia_iso3": "País",
-            "registros": "Registros",
-        },
-        hover_data=["registros"],
-    )
-    grafico.update_geos(
-        projection_type="natural earth",
-        projection_rotation_lon=0,
-        lataxis_range=[-58, 85],
-        showframe=False,
-    )
-    mostrar(grafico)
-
-with st.expander("Ver dados detalhados"):
-    st.dataframe(df_filtrado.head(1000), hide_index=True)
-    st.caption(f"Mostrando até 1.000 de {len(df_filtrado):,} registros.")
+with st.expander("Ver os dados"):
+    tabela = selecao.drop(columns=["residencia"])
+    st.dataframe(tabela.head(1000), hide_index=True)
+    st.caption(f"Mostrando até 1.000 de {dados.inteiro(len(tabela))} registros.")
     st.download_button(
-        "Baixar dados filtrados (CSV)",
-        data=lambda: df_filtrado.to_csv(index=False).encode("utf-8-sig"),
+        "Baixar estes dados (CSV)",
+        data=lambda: tabela.to_csv(index=False).encode("utf-8-sig"),
         file_name="salarios_filtrados.csv",
         mime="text/csv",
     )
+
+st.caption(
+    "Cerca de 90% dos registros são de quem mora nos Estados Unidos, então os valores gerais "
+    "não representam o Brasil. Valores anuais em dólar, de 2020 a 2025."
+)
